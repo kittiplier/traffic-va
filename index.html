@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head><meta charset="utf-8"><title>CRASH</title></head>
+<body>
+  <h1>CRASH</h1>
+  <script src="vendor/d3.min.js"></script>
+  <script>
+    d3.csv("data/accidents.csv", d3.autoType).then(data => {
+      console.log(data.length);
+    });
+  </script>
+</body>
+</html>
