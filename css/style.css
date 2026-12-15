@@ -1,0 +1,30 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  grid-template-rows: auto 1fr 1fr 280px;
+  grid-template-areas:
+    "header header"
+    "map    heat"
+    "map    para"
+    "rank   rank";
+  gap: 8px; padding: 8px;
+  font-family: -apple-system, "PingFang TC", "Noto Sans TC", sans-serif;
+  font-size: 13px; color: #222; background: #f3f4f6;
+}
+header { grid-area: header; display: flex; justify-content: space-between; align-items: baseline; }
+header h1 { margin: 0; font-size: 20px; }
+header h1 small { font-size: 12px; font-weight: normal; color: #666; margin-left: 8px; }
+.statusbar { display: flex; gap: 10px; align-items: center; }
+#panel-map { grid-area: map; }
+#panel-heatmap { grid-area: heat; }
+#panel-parallel { grid-area: para; }
+#panel-ranking { grid-area: rank; }
+section {
+  background: #fff; border: 1px solid #d8dbe0; border-radius: 6px;
+  padding: 6px 8px; display: flex; flex-direction: column; min-height: 0; min-width: 0;
+}
+section h2 { margin: 0 0 4px; font-size: 13px; color: #444; }
+section > div { flex: 1; min-height: 0; position: relative; overflow: auto; }
+.placeholder { color: #999; padding: 12px; }
