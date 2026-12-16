@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CRASH: Collision Risk Analysis of Streets and Hotspots</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header>
+    <h1>CRASH <small>Collision Risk Analysis of Streets and Hotspots</small></h1>
+    <div class="statusbar">
+      <span id="status">載入中…</span>
+      <button id="clear-all" disabled>清除所有篩選</button>
+    </div>
+  </header>
+
+  <section id="panel-map"><h2>熱點地圖（B）</h2><div id="map"><div class="placeholder">施工中</div></div></section>
+  <section id="panel-heatmap"><h2>星期 × 時段（C）</h2><div id="heatmap"><div class="placeholder">施工中</div></div></section>
+  <section id="panel-parallel"><h2>成因組合（C）</h2><div id="parallel"><div class="placeholder">施工中</div></div></section>
+  <section id="panel-ranking"><h2>路口排名與風險分數（D）</h2><div id="ranking"><div class="placeholder">施工中</div></div></section>
+
+  <script src="vendor/d3.min.js"></script>
+  <script src="js/state.js"></script>
+  <!-- 各視圖檔：做好一個就取消註解，或由負責的人自己加上這一行 -->
+  <!-- <script src="js/map.js"></script> -->
+  <!-- <script src="js/heatmap.js"></script> -->
+  <!-- <script src="js/parallelsets.js"></script> -->
+  <!-- <script src="js/ranking.js"></script> -->
+  <script src="js/main.js"></script>
+</body>
+</html>
