@@ -28,3 +28,16 @@ section {
 section h2 { margin: 0 0 4px; font-size: 13px; color: #444; }
 section > div { flex: 1; min-height: 0; position: relative; overflow: auto; }
 .placeholder { color: #999; padding: 12px; }
+
+
+/* ---- 地圖（B）---- */
+#map { overflow: hidden; }
+.map-toolbar { position: absolute; top: 6px; left: 6px; display: flex; gap: 6px; z-index: 2; }
+.map-toolbar button, .map-toolbar select { font-size: 12px; padding: 3px 8px; border: 1px solid #cbd0d8; border-radius: 4px; background: #fff; cursor: pointer; }
+.map-toolbar button.active { background: #1f2937; color: #fff; border-color: #1f2937; }
+.map-legend { position: absolute; left: 8px; bottom: 8px; width: 210px; background: rgba(255,255,255,.92); padding: 6px 8px; border: 1px solid #d8dbe0; border-radius: 4px; font-size: 11px; pointer-events: none; }
+.map-legend .lg-bar { height: 10px; margin: 4px 0 2px; border-radius: 2px; }
+.map-legend .lg-ticks { display: flex; justify-content: space-between; color: #4b5563; }
+.map-legend .lg-empty { margin-top: 4px; color: #4b5563; display: flex; align-items: center; gap: 4px; }
+.map-legend .lg-empty i { display: inline-block; width: 12px; height: 10px; border: 1px solid #cbd0d8; }
+.map-tooltip { position: absolute; z-index: 3; pointer-events: none; background: rgba(17,24,39,.92); color: #fff; padding: 6px 8px; border-radius: 4px; font-size: 12px; line-height: 1.5; max-width: 240px; }
