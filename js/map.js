@@ -111,10 +111,10 @@ registerView(function initMap() {
     const color = d3.scaleSequentialSqrt([1, max], colorInterp).clamp(true);
 
     hexG.selectAll("path")
-      .attr("stroke", d => selected.has(d.id) ? "#111" : "#fff")
-      .attr("stroke-width", d => selected.has(d.id) ? 1.8 : 0.4)
-      .transition().duration(250)
-      .attr("fill", d => { const s = stats.get(d.id); const v = s ? val(s) : 0; return v > 0 ? color(v) : EMPTY_FILL; });
+        .attr("stroke", d => selected.has(d.id) ? "#1d4ed8" : "#fff")
+        .attr("stroke-width", d => selected.has(d.id) ? (selected.size > 40 ? 0.9 : 1.8) : 0.4)
+        .transition().duration(250)
+        .attr("fill", d => { const s = stats.get(d.id); const v = s ? val(s) : 0; return v > 0 ? color(v) : EMPTY_FILL; });
     hexG.selectAll("path").filter(d => selected.has(d.id)).raise();
 
     updateLegend(max);
