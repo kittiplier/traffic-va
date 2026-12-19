@@ -41,3 +41,6 @@ section > div { flex: 1; min-height: 0; position: relative; overflow: auto; }
 .map-legend .lg-empty { margin-top: 4px; color: #4b5563; display: flex; align-items: center; gap: 4px; }
 .map-legend .lg-empty i { display: inline-block; width: 12px; height: 10px; border: 1px solid #cbd0d8; }
 .map-tooltip { position: absolute; z-index: 3; pointer-events: none; background: rgba(17,24,39,.92); color: #fff; padding: 6px 8px; border-radius: 4px; font-size: 12px; line-height: 1.5; max-width: 240px; }
+
+.map-toolbar label.chk { display: flex; align-items: center; gap: 4px; font-size: 12px; padding: 3px 8px; border: 1px solid #cbd0d8; border-radius: 4px; background: #fff; cursor: pointer; }
+.map-legend .lg-empty i.ring { border-radius: 50%; border: 1.5px solid #1d4ed8; background: rgba(29,78,216,.07); width: 11px; height: 11px; }
