@@ -4,7 +4,25 @@
 
 registerView(function initRanking() {
 
-  const root = d3.select("#ranking");
+  const rootEl = d3.select("#ranking");
+
+  // 版面：左欄放排序與權重控制項，右欄放排名表（表格可獲得整個面板的高度）。
+  // 面板太窄時 flex-wrap 會自動改成上下排列。
+  const split = rootEl.append("div")
+    .style("display", "flex").style("flex-wrap", "wrap").style("gap", "12px").style("height", "100%");
+  const root = split.append("div")
+    .style("flex", "0 0 270px").style("min-width", "0").style("overflow", "auto")
+    .style("background", "#f3f4f6").style("border-radius", "6px").style("padding", "8px");   // 左欄整體用淺灰底，和右邊白底的表格區分
+  root.append("div").text("風險分數設定")
+    .style("font-size", "12px").style("font-weight", "600").style("color", "#6b7280").style("padding", "0 6px 2px");
+  const tablePane = split.append("div")
+    .style("flex", "1 1 480px").style("min-width", "0").style("overflow", "hidden")
+    .style("display", "flex").style("flex-direction", "column");
+  tablePane.append("div")                                          // 操作提示放在表格正上方，不會被捲走
+    .style("padding", "2px 8px 6px").style("font-size", "12px").style("color", "#2563eb")
+    .text("操作提示：點擊排名列可篩選其他圖表，再次點擊可取消。");
+  const tableScroll = tablePane.append("div")
+    .style("flex", "1 1 auto").style("min-height", "0").style("overflow", "auto");
 
   // ============================
   // 1. 排序與風險權重設定
@@ -42,8 +60,8 @@ registerView(function initRanking() {
     .style("display", "flex")
     .style("align-items", "center")
     .style("flex-wrap", "wrap")
-    .style("gap", "10px")
-    .style("padding", "6px");
+    .style("gap", "6px")
+    .style("padding", "2px 6px");
 
   toolbar.append("label")
     .attr("for", "ranking-sort")
@@ -84,12 +102,10 @@ registerView(function initRanking() {
 
   const weightPanel = root.append("div")
     .style("display", "flex")
-    .style("flex-wrap", "wrap")
-    .style("align-items", "center")
-    .style("gap", "16px")
-    .style("padding", "8px")
-    .style("background", "#f3f4f6")
-    .style("border-radius", "4px");
+    .style("flex-direction", "column")
+    .style("align-items", "flex-start")
+    .style("gap", "4px")
+    .style("padding", "4px 8px");
 
   const weightConfigs = [
     {
@@ -211,12 +227,6 @@ registerView(function initRanking() {
       "並非官方風險標準或事故發生機率。"
     );
 
-  root.append("div")
-    .style("padding", "0 8px 6px")
-    .style("font-size", "11px")
-    .style("color", "#2563eb")
-    .text("操作提示：點擊排名列可篩選其他圖表，再次點擊可取消。");
-
   // ============================
   // 5. 熱點選取與反向篩選
   // ============================
@@ -253,7 +263,7 @@ registerView(function initRanking() {
   // 6. 建立排名表
   // ============================
 
-  const tableArea = root.append("div");
+  const tableArea = tableScroll.append("div");
 
   function render() {
 
@@ -372,6 +382,7 @@ registerView(function initRanking() {
       )
       .style("padding", "8px")
       .style("background", "#f3f4f6")
+      .style("position", "sticky").style("top", "0")          // 捲動表格時表頭固定
       .style("text-align", "left")
       .style("white-space", "nowrap");
 
