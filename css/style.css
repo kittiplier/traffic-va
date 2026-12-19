@@ -53,4 +53,4 @@ section > div { flex: 1; min-height: 0; position: relative; overflow: auto; }
 .map-help ul { margin: 2px 0 4px; padding-left: 18px; }
 .map-help .mh-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; }
 .map-help .mh-x { cursor: pointer; color: #6b7280; padding: 0 4px; }
-.map-help kbd { background: #f3f4f6; border: 1px solid #d1d5db; border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; font-size: 11px; }
+.map-help kbd { background: #f3f4f6; border: 1px solid #d1d5db; border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; font-size: 11px; }header { padding: 0 9px; }
