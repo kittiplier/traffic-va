@@ -241,7 +241,8 @@ registerView(function initRanking() {
         "ranking",
         "ranking",
         accident => accident.clusterId === id,
-        "熱點：" + d.location
+        "熱點：" + d.location,
+        { clusterIds: [id] }   // 讓地圖知道選了哪個熱點
       );
 
     }
@@ -273,7 +274,9 @@ registerView(function initRanking() {
     selectionInfo.text(
       selected
         ? "已選取：" + selected.location
-        : ""
+        : state.filters.map
+          ? "排名範圍：" + (state.filters.map.meta?.districts?.join("、") ?? state.filters.map.label)
+          : ""
     );
 
     // 清除舊表格
@@ -286,7 +289,7 @@ registerView(function initRanking() {
     // 重新統計各熱點
     const counts = clusterCounts(filtered);
 
-    const data = state.clusters
+    const ranked = state.clusters
       .map(d => {
 
         const stats = counts.get(d.clusterId) || {
@@ -313,7 +316,13 @@ registerView(function initRanking() {
         b.count - a.count ||
         a.clusterId - b.clusterId
       )
-      .slice(0, 10);
+      ;
+
+    // 把完整排名公布給其他視圖（地圖用它標示名次，讓地圖上的數字和表格列號一致）
+    state.ranking = { sortKey, ids: ranked.map(d => d.clusterId) };
+    dispatch.call("rankingChanged", null);
+
+    const data = ranked.slice(0, 10);
 
     // 沒有符合條件的熱點
     if (data.length === 0) {
