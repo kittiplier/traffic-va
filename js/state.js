@@ -26,9 +26,10 @@ function initAllViews() { _viewInits.forEach(fn => fn()); }
 
 // 設定或更新某視圖的篩選。predicate 傳 null 代表清除。
 // source = 誰發出的（視圖名稱），key = 哪一條篩選
-function setFilter(source, key, predicate, label = "") {
-  if (predicate) state.filters[key] = { predicate, label };
-  else delete state.filters[key];
+// meta（可選）：給其他視圖用的額外資訊，例如排名表選了哪些熱點：{ clusterIds: [6, 12] }
+function setFilter(source, key, predicate, label = "", meta = null) {
+    if (predicate) state.filters[key] = { predicate, label, meta };
+    else delete state.filters[key];
   _cache.clear();
   dispatch.call("filterChanged", null, { source, key });
 }
