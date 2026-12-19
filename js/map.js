@@ -30,7 +30,7 @@ registerView(function initMap() {
   let hexDistrict = new Map();     // hexId -> 該格事故最多的行政區（選區時淡化區外六角格用）
   let pointsOn = false, pointsCapped = false;
   let uiS = 1;                    // 介面縮放比例：面板較小時（小螢幕、瀏覽器放大）工具列、圖例、熱點圈一起縮小
-  let lastFlown = null;
+  let lastFlown = null, prevView = null;
   let topN = 10;                   // 只畫目前件數最多的前 N 個熱點圈（0 = 不畫）
   let clusterItems = [];
   let cstats = new Map();          // clusterId -> {count,a1,deaths,injuries}（目前篩選後）
@@ -61,18 +61,20 @@ registerView(function initMap() {
   const metricSel = bar.append("select").on("change", e => { metric = e.target.value; render(); });
   metricSel.selectAll("option").data(Object.entries(METRICS)).join("option")
     .attr("value", ([k]) => k).text(([, m]) => m.label);
-  bar.append("button").text("重設視角").on("click", resetView);
   const chk = bar.append("label").attr("class", "chk");
   chk.append("span").text("熱點圈");
   const topSel = chk.append("select").on("change", e => { topN = +e.target.value; drawClusters(); updateLegend(lastMax); });
   topSel.selectAll("option").data([[0, "關閉"], [10, "前 10"], [20, "前 20"], [50, "前 50"], [999, "全部"]]).join("option")
     .attr("value", d => d[0]).property("selected", d => d[0] === topN).text(d => d[1]);
 
-  bar.append("button").attr("class", "help").text("？ 操作說明")
+  // 右上角：輔助功能（和資料無關），與左邊的資料控制項分開
+  const rbar = root.append("div").attr("class", "map-toolbar map-toolbar-r").style("left", "auto").style("right", "6px");
+  rbar.append("button").text("重設視角").on("click", resetView);
+  rbar.append("button").attr("class", "help").text("？ 操作說明")
     .on("click", () => helpCard.style("display", helpCard.style("display") === "none" ? "block" : "none"));
 
   const hint = root.append("div").attr("class", "map-hint");
-  const helpCard = root.append("div").attr("class", "map-help").style("display", "none").html(
+  const helpCard = root.append("div").attr("class", "map-help").style("display", "none").style("left", "auto").style("right", "8px").html(
     `<div class="mh-title"><b>操作說明</b><span class="mh-x">✕</span></div>` +
     `<p><b>瀏覽</b>　滾輪縮放；「平移縮放」模式下按住拖曳平移；「重設視角」回到全市。</p>` +
     `<p><b>選取</b>（選取後，其他視圖和下方排名表只顯示選取的範圍）</p>` +
@@ -103,6 +105,25 @@ registerView(function initMap() {
     if (e.target === svg.node() && (selected.size || selectedClusters.size || selectedDistricts.size)) applySelection(new Set());
   });
 
+  // 選區用「座標落在哪個行政區界線內」判斷，這樣選到的事故和畫面上的界線一致。
+  // （原始資料的「行政區」欄位是警方登錄的，約 1.7–2.1% 的座標會落在登錄區的界線外，多半在區界道路上）
+  // 座標不在任何界線內的少數事故（約 0.2%），退回用登錄的行政區。
+  let geoDone = false;
+  function assignGeoDistrict() {
+    if (geoDone) return; geoDone = true;
+    if (!state.districts) { for (const r of state.all) r.gd = r.district; return; }
+    const feats = state.districts.features.map(f => ({ f, name: f.properties.name, b: d3.geoBounds(f) }));
+    for (const r of state.all) {
+      let hit = null;
+      for (const q of feats) {
+        const [[x0, y0], [x1, y1]] = q.b;
+        if (r.lng < x0 || r.lng > x1 || r.lat < y0 || r.lat > y1) continue;
+        if (d3.geoContains(q.f, [r.lng, r.lat])) { hit = q.name; break; }
+      }
+      r.gd = hit ?? r.district;
+    }
+  }
+
   // ---------- 版面（尺寸改變時重算）----------
   function layout() {
     const node = root.node();
@@ -110,7 +131,8 @@ registerView(function initMap() {
     if (!w || !h) return false;
     width = w; height = h;
     uiS = Math.max(0.5, Math.min(1, Math.min(h / 420, w / 700)));      // 以 700×420 的面板為 100%
-    root.selectAll(".map-toolbar, .map-hint, .map-help").style("transform", `scale(${uiS})`).style("transform-origin", "top left");
+    root.selectAll(".map-toolbar:not(.map-toolbar-r), .map-hint").style("transform", `scale(${uiS})`).style("transform-origin", "top left");
+    root.selectAll(".map-toolbar-r, .map-help").style("transform", `scale(${uiS})`).style("transform-origin", "top right");
     root.select(".map-legend").style("transform", `scale(${uiS})`).style("transform-origin", "bottom left");
 
     // 有行政區界線就以整個臺北市為範圍；沒有的話退回事故資料的範圍。
@@ -152,9 +174,10 @@ registerView(function initMap() {
       return { id: c.clusterId, c, x, y, name: shortName(c.location) };
     });
     for (const r of state.all) { const p = projection([r.lng, r.lat]); r._x = p[0]; r._y = p[1]; }  // 個別事故的畫面座標
+    assignGeoDistrict();
     if (!hexDistrict.size) {
       hexDistrict = new Map(d3.rollups(state.all,
-        v => d3.greatest(d3.rollups(v, x => x.length, r => r.district), d => d[1])[0], r => r.hexId));
+        v => d3.greatest(d3.rollups(v, x => x.length, r => r.gd), d => d[1])[0], r => r.hexId));
     }
     clusterG.selectAll("g.cl").data(clusterItems, d => d.id).join(enter => {
       const g = enter.append("g").attr("class", "cl").style("cursor", "pointer")
@@ -213,7 +236,7 @@ registerView(function initMap() {
     dstats = d3.rollup(data, v => ({
       count: v.length, deaths: d3.sum(v, d => d.deaths), injuries: d3.sum(v, d => d.injuries),
       a1: d3.sum(v, d => d.severity === "A1" ? 1 : 0),
-    }), d => d.district);
+    }), d => d.gd);
 
     const val = METRICS[metric].value;
     const max = Math.max(2, d3.max(stats.values(), val) || 0);
@@ -259,7 +282,13 @@ registerView(function initMap() {
     }
     const hi = d => selectedClusters.has(d.id) || fromRank.has(d.id);
     const fromTable = fromRank.size === 1 ? [...fromRank][0] : null;          // 在排名表點某一列 → 地圖也飛過去
-    if (fromTable !== null && fromTable !== lastFlown && !selectedClusters.has(fromTable)) flyToCluster(clusterItems.find(c => c.id === fromTable));
+    if (fromTable !== null && fromTable !== lastFlown) {                       // 選了熱點：記住目前視角，再飛過去
+      if (lastFlown === null) prevView = transform;
+      flyToCluster(clusterItems.find(c => c.id === fromTable));
+    } else if (fromTable === null && lastFlown !== null) {                      // 取消熱點：回到選之前的視角（例如整個內湖區）
+      if (prevView) svg.transition().duration(650).call(zoom.transform, prevView);
+      prevView = null;
+    }
     lastFlown = fromTable;
     const g = clusterG.selectAll("g.cl").style("display", d => d.on ? null : "none");
     g.select("circle.ring")
@@ -302,7 +331,7 @@ registerView(function initMap() {
 
   // ---------- 行政區底色 / 界線 ----------
   function drawBase() {
-    baseG.selectAll("path").attr("fill", d => selectedDistricts.has(d.properties.name) ? "#e8f0ff" : "#fafafa");
+    baseG.selectAll("path").attr("fill", d => selectedDistricts.has(d.properties.name) ? "#dbe7ff" : "#f7f8fa");
     borderG.selectAll("path")
       .attr("stroke", d => selectedDistricts.has(d.properties.name) ? "#1d4ed8" : "#4b5563")
       .attr("stroke-width", d => selectedDistricts.has(d.properties.name) ? 2.6 : 1.1)
@@ -339,14 +368,16 @@ registerView(function initMap() {
   }
 
   // ---------- 選取 ----------
+  function dropClusterPick() { if (state.filters.ranking) clearFilter("ranking", "ranking"); }   // 換範圍時，舊的熱點選取就清掉
   function applyDistrictSelection(set) {
+    dropClusterPick();
     selectedDistricts = set; selected = new Set(); selectedClusters = new Set();
     clearBrush();
     if (set.size === 0) { clearFilter("map", "map"); resetView(); }
     else {
       const names = [...set];
       const label = names.length <= 3 ? `區域：${names.join("、")}` : `區域：${names.length} 個行政區`;
-      setFilter("map", "map", d => set.has(d.district), label, { districts: names });
+      setFilter("map", "map", d => set.has(d.gd), label, { districts: names });
       zoomToDistricts(set);
     }
   }
@@ -371,17 +402,17 @@ registerView(function initMap() {
     }
   }
 
+  // 點熱點圈：和排名表點一列同一套機制（"ranking" 篩選），所以不會動到目前的選區／框選範圍，
+  // 排名表仍列出範圍內的 10 名，名次也不變；再點一次取消，就回到範圍內的排名。
   function clusterClicked(event, d) {
     if (mode === "select") return;
-    // 從排名表選的熱點（藍圈）：點一下取消
-    if (!event.shiftKey && state.filters.ranking?.meta?.clusterIds?.includes(d.id)) { clearFilter("ranking", "ranking"); return; }
-    const had = selectedClusters.has(d.id);
-    const next = new Set(event.shiftKey ? selectedClusters : []);
-    // 已選的熱點再點一下 = 取消（單點：只剩它時取消；Shift＋點：取消它）
-    const unselect = had && (event.shiftKey || selectedClusters.size === 1);
+    const cur = new Set(state.filters.ranking?.meta?.clusterIds ?? []);
+    const next = new Set(event.shiftKey ? cur : []);
+    const unselect = cur.has(d.id) && (event.shiftKey || cur.size === 1);     // 已選的再點 = 取消
     if (unselect) next.delete(d.id); else next.add(d.id);
-    applyClusterSelection(next);
-    if (!unselect && next.size === 1) flyToCluster(d);
+    if (next.size === 0) { clearFilter("ranking", "ranking"); return; }
+    const label = next.size === 1 ? "熱點：" + d.c.location : `熱點 ${next.size} 處`;
+    setFilter("ranking", "ranking", r => next.has(r.clusterId), label, { clusterIds: [...next] });
   }
   // 視角移到熱點並放大（至少 6 倍，已更大就維持）
   function flyToCluster(d) {
@@ -391,6 +422,7 @@ registerView(function initMap() {
   }
 
   function applySelection(set) {
+    dropClusterPick();
     selected = set;
     selectedClusters = new Set();
     selectedDistricts = new Set();

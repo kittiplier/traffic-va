@@ -260,6 +260,9 @@ registerView(function initRanking() {
     // 同步全域篩選狀態
     if (!state.filters.ranking) {
       selectedCluster = null;
+    } else {
+      const ids = state.filters.ranking.meta?.clusterIds;     // 地圖上點熱點圈也會設定這個篩選：同步高亮
+      selectedCluster = ids && ids.length === 1 ? ids[0] : null;
     }
 
     clearButton.property(
