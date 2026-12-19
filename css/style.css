@@ -43,4 +43,14 @@ section > div { flex: 1; min-height: 0; position: relative; overflow: auto; }
 .map-tooltip { position: absolute; z-index: 3; pointer-events: none; background: rgba(17,24,39,.92); color: #fff; padding: 6px 8px; border-radius: 4px; font-size: 12px; line-height: 1.5; max-width: 240px; }
 
 .map-toolbar label.chk { display: flex; align-items: center; gap: 4px; font-size: 12px; padding: 3px 8px; border: 1px solid #cbd0d8; border-radius: 4px; background: #fff; cursor: pointer; }
-.map-legend .lg-empty i.ring { border-radius: 50%; border: 1.5px solid #1d4ed8; background: rgba(29,78,216,.07); width: 11px; height: 11px; }
+.map-legend .lg-empty i.ring { border-radius: 50%; border: 1.5px solid #1f2937; background: #fff; width: 11px; height: 11px; }
+
+/* ---- 地圖：操作提示與說明卡 ---- */
+.map-hint { position: absolute; top: 40px; left: 6px; z-index: 2; font-size: 11px; color: #4b5563; background: rgba(255,255,255,.88); padding: 2px 8px; border-radius: 4px; pointer-events: none; max-width: calc(100% - 20px); }
+.map-toolbar button.help { color: #1d4ed8; border-color: #bfdbfe; background: #eff6ff; }
+.map-help { position: absolute; top: 64px; left: 6px; z-index: 4; width: 340px; max-width: calc(100% - 20px); max-height: calc(100% - 90px); overflow: auto; background: #fff; border: 1px solid #cbd0d8; border-radius: 6px; padding: 8px 12px; font-size: 12px; line-height: 1.6; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+.map-help p { margin: 4px 0; }
+.map-help ul { margin: 2px 0 4px; padding-left: 18px; }
+.map-help .mh-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; }
+.map-help .mh-x { cursor: pointer; color: #6b7280; padding: 0 4px; }
+.map-help kbd { background: #f3f4f6; border: 1px solid #d1d5db; border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; font-size: 11px; }

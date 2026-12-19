@@ -9,13 +9,14 @@ const state = {
   all: [],        // accidents.csv，22,860 筆，載入後不再改動
   hexes: [],      // hexes.json
   clusters: [],   // clusters.json
-  meta: null,     // meta.json
+  meta: null, 
+  ranking: null,    // meta.json
   // 目前生效的篩選：{ [key]: { predicate: d => boolean, label: "給人看的說明" } }
   // key 固定用：map / heatmap / parallel / ranking（一個視圖一個 key）
   filters: {},
 };
 
-const dispatch = d3.dispatch("filterChanged");
+const dispatch = d3.dispatch("filterChanged", "rankingChanged");  // rankingChanged：排名表的名次改變時通知其他視圖
 
 let _cache = new Map();
 
