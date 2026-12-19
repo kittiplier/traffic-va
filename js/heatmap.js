@@ -1,8 +1,13 @@
 // js/heatmap.js  (C)  Weekday x TimeSlot heatmap
 registerView(function () {
   const root = d3.select("#heatmap");
-  const W = 560, H = 290;
-  const m = { top: 34, right: 96, bottom: 40, left: 56 };
+  // 圖的大小依面板實際尺寸決定（取不到尺寸時才用預設值），讓圖填滿面板、文字維持原本大小
+  const cw0 = root.node().clientWidth || 560, ch0 = root.node().clientHeight || 290;
+  // 畫布大小 = 面板大小 ÷ 文字縮放比例 k：面板小時文字最多縮到 80%，其餘空間給圖，圖會填滿整個面板
+  const k0 = Math.min(1, Math.max(0.8, Math.min(cw0 / 560, ch0 / 290)));
+  const W = cw0 / k0, H = ch0 / k0;
+  root.style("overflow", "hidden").style("display", "flex").style("align-items", "center");
+  const m = { top: 34, right: 96, bottom: 14, left: 56 };
   const gw = W - m.left - m.right;
   const gh = H - m.top - m.bottom;
   const cw = gw / TIME_SLOTS.length;
@@ -11,7 +16,7 @@ registerView(function () {
   const svg = root.append("svg")
     .attr("viewBox", `0 0 ${W} ${H}`)
     .attr("width", "100%")
-    .style("max-height", "100%");
+    .style("max-height", "100%").style("display", "block").style("overflow", "visible");
 
   const tip = d3.select("body").append("div")
     .style("position", "fixed").style("pointer-events", "none")

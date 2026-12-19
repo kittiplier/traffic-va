@@ -18,9 +18,10 @@ registerView(function initRanking() {
   const tablePane = split.append("div")
     .style("flex", "1 1 480px").style("min-width", "0").style("overflow", "hidden")
     .style("display", "flex").style("flex-direction", "column");
-  tablePane.append("div")                                          // 操作提示放在表格正上方，不會被捲走
-    .style("padding", "2px 8px 6px").style("font-size", "12px").style("color", "#2563eb")
-    .text("操作提示：點擊排名列可篩選其他圖表，再次點擊可取消。");
+  const hintEl = tablePane.append("div")                           // 操作提示放在表格正上方，不會被捲走
+    .style("padding", "2px 8px 6px").style("font-size", "12px").style("color", "#2563eb");
+  const HINT = "操作提示：點擊排名列可篩選其他圖表，再次點擊可取消。";
+  hintEl.text(HINT);
   const tableScroll = tablePane.append("div")
     .style("flex", "1 1 auto").style("min-height", "0").style("overflow", "auto");
 
@@ -335,7 +336,8 @@ registerView(function initRanking() {
     state.ranking = { sortKey, ids: ranked.map(d => d.clusterId) };
     dispatch.call("rankingChanged", null);
 
-    const data = ranked.slice(0, 10);
+    const data = ranked;                                   // 範圍內全部熱點都排名（表格可捲動）；地圖上只在前 10 名的圈標數字
+    hintEl.text(HINT + (ranked.length ? "　共 " + ranked.length + " 個熱點，可往下捲動。" : ""));
 
     // 沒有符合條件的熱點
     if (data.length === 0) {
