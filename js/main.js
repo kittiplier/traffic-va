@@ -4,15 +4,18 @@ Promise.all([
   d3.json("data/hexes.json"),
   d3.json("data/clusters.json"),
   d3.json("data/meta.json"),
-]).then(([accidents, hexes, clusters, meta]) => {
+  d3.json("data/districts.geojson").catch(() => null),   // 底圖（找不到檔案也不影響其他功能）
+]).then(([accidents, hexes, clusters, meta, districts]) => {
   state.all = accidents;
   state.hexes = hexes;
   state.clusters = clusters;
   state.meta = meta;
+  state.districts = districts;
 
-  d3.selectAll(".placeholder").remove();   // 清掉「施工中」佔位文字
+  // 清掉各面板的「施工中」佔位文字
+  d3.selectAll(".placeholder").remove();
 
-  initAllViews();                          // 各視圖在這裡建立 SVG、訂閱 filterChanged
+  initAllViews();                       // 各視圖在這裡建立 SVG、訂閱 filterChanged
   d3.select("#clear-all").on("click", () => clearAllFilters("statusbar"));
 
   dispatch.on("filterChanged.statusbar", updateStatusBar);

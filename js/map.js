@@ -9,7 +9,7 @@ registerView(function initMap() {
     count:      { label: "事故件數", value: s => s.count },
     casualties: { label: "死傷人數", value: s => s.deaths + s.injuries },
   };
-  const EMPTY_FILL = "#eceff3";                              // 篩選後該格沒有事故
+  const EMPTY_FILL = "#e5e7eb";                              // 篩選後該格沒有事故
   const CR = 8.5;                                            // 熱點圈半徑（螢幕像素，固定大小）
   const colorInterp = t => d3.interpolateYlOrRd(0.08 + 0.92 * t); // 避開最淺的黃，白底才看得到
 
@@ -30,7 +30,9 @@ registerView(function initMap() {
   // ---------- DOM ----------
   const svg = root.append("svg").style("display", "block").style("width", "100%").style("height", "100%");
   const zoomG = svg.append("g");
+  const baseG = zoomG.append("g").style("pointer-events", "none");   // 底圖：臺北市行政區界線
   const hexG = zoomG.append("g");
+    const borderG = zoomG.append("g").style("pointer-events", "none");  // 行政區界線（畫在六角格上面才看得到）
   const clusterG = zoomG.append("g");
   const labelG = zoomG.append("g").style("pointer-events", "none");
   const brushG = svg.append("g").style("display", "none");
@@ -73,10 +75,20 @@ registerView(function initMap() {
     if (!w || !h) return false;
     width = w; height = h;
 
+    // 有行政區界線就以整個臺北市為範圍；沒有的話退回事故資料的範圍。
+    // （退回時用兩個對角點，不要用 Polygon：D3 會把繞行方向當成球面的內外）
     const [x0, y0, x1, y1] = state.meta.bbox;
-    // 用兩個對角點決定顯示範圍（不要用 Polygon：D3 會把繞行方向當成球面的內外）
-    const box = { type: "MultiPoint", coordinates: [[x0, y0], [x1, y1]] };
+    const box = state.districts || { type: "MultiPoint", coordinates: [[x0, y0], [x1, y1]] };
     projection = d3.geoMercator().fitExtent([[8, 40], [width - 8, height - 8]], box);
+    const geoPath = d3.geoPath(projection);
+
+        const districtData = state.districts ? state.districts.features : [];
+    baseG.selectAll("path").data(districtData, d => d.properties.name).join("path")
+      .attr("d", geoPath).attr("fill", "#fafafa").attr("stroke", "none");          // 底色（在六角格下面）
+    borderG.selectAll("path").data(districtData, d => d.properties.name).join("path")
+      .attr("d", geoPath).attr("fill", "none")                                     // 界線（在六角格上面）
+      .attr("stroke", "#4b5563").attr("stroke-width", 1.1).attr("stroke-opacity", 0.2)
+      .attr("stroke-linejoin", "round").style("vector-effect", "non-scaling-stroke");
 
     const line = d3.line();
     hexItems = state.hexes.map(h => {
@@ -111,14 +123,16 @@ registerView(function initMap() {
     });
     positionClusters();
 
-    // 沒有底圖時，用各行政區事故位置的平均當作標籤位置，給使用者一個方位參考
-    const cents = d3.rollups(state.all, v => [d3.mean(v, d => d.lng), d3.mean(v, d => d.lat)], d => d.district);
+    // 區名標籤：有界線時放在各區的幾何中心；沒有界線時，退回用各區事故位置的平均
+    const cents = state.districts
+      ? state.districts.features.map(f => [f.properties.name, geoPath.centroid(f)])
+      : d3.rollups(state.all, v => projection([d3.mean(v, d => d.lng), d3.mean(v, d => d.lat)]), d => d.district);
     labelG.selectAll("text").data(cents, d => d[0]).join("text")
       .attr("text-anchor", "middle")
-      .attr("fill", "#4b5563").attr("fill-opacity", 0.75)
+      .attr("fill", "#4b5563").attr("fill-opacity", 0.85)
       .attr("stroke", "#fff").attr("stroke-width", 3).attr("paint-order", "stroke")
       .text(d => d[0])
-      .attr("x", d => projection(d[1])[0]).attr("y", d => projection(d[1])[1]);
+      .attr("x", d => d[1][0]).attr("y", d => d[1][1]);
 
     zoom.extent([[0, 0], [width, height]]).translateExtent([[0, 0], [width, height]]);
     brush.extent([[0, 0], [width, height]]);
