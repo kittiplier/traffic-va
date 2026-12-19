@@ -12,10 +12,10 @@ registerView(function initMap() {
   const EMPTY_FILL = "#e5e7eb";                              // 篩選後該格沒有事故
   const CR = 8.5;                                            // 熱點圈半徑（螢幕像素，固定大小）
   const NAME_K = 3;                // 放大到這個倍率以上，熱點圈旁顯示路口名稱
-  const POINT_K = 5;               // 放大到這個倍率以上，顯示個別事故的點
+  const POINT_K = 6;               // 放大到這個倍率以上，顯示個別事故的點
   const POINT_CAP = 4000;          // 畫面內最多畫幾個點（超過就均勻抽樣，避免卡頓）
   const HINTS = {
-    pan: "滾輪縮放・拖曳平移・點區名（如「中山區」）選整區・點六角格或熱點圈選取（Shift 加選）・放大 3 倍看路口名、5 倍看個別事故",
+    pan: "滾輪縮放・拖曳平移・點區名（如「中山區」）選整區・點六角格或熱點圈選取（Shift 加選）・放大 3 倍看路口名、6 倍看個別事故",
     select: "在地圖上拖曳畫框，選取框內的六角格",
     district: "點行政區選取整區（Shift 加選），下方排名表會列出該區的熱點路口",
   };
@@ -25,13 +25,26 @@ registerView(function initMap() {
   let metric = "count";
   let selected = new Set();        // 被選取的 hexId
   let selectedClusters = new Set(); // 被選取的熱點 clusterId（點熱點圈）
+  let hoverDistrict = null;          // 滑鼠移到的行政區（選區模式的預覽）
   let selectedDistricts = new Set(); // 被選取的行政區名稱（「選區」模式）
   let dstats = new Map();          // 行政區 -> {count,deaths,injuries,a1}（目前篩選後）
   let hexDistrict = new Map();     // hexId -> 該格事故最多的行政區（選區時淡化區外六角格用）
   let pointsOn = false, pointsCapped = false;
+  let osmData = null, osmState = 0, curGeoPath = null;
+  const PARK_MAX = 10;                                    // 地圖上最多標幾個大公園／綠地的名稱
+  let clusterBoxes = [];                                  // 熱點名稱已佔用的位置（地標名稱排版時要避開）
+  let hexMode = "on";                                     // 六角格熱度圖：on 顯示／fade 淡化（看地形與地標）／off 關閉（只剩熱點圈）
+  let poiMode = "station";                                // 地標顯示：off 關閉／station 只看捷運站（與大公園名稱）／all 全部（再加大學、博物館、醫院）
+  let poiData = null, poiItems = [];                      // 地標資料與（含大公園名稱的）標籤項目   // 簡化底圖：0 未載入、1 載入中、2 成功、3 沒有檔案
   let uiS = 1;                    // 介面縮放比例：面板較小時（小螢幕、瀏覽器放大）工具列、圖例、熱點圈一起縮小
   let lastFlown = null, prevView = null;
-  let topN = 10;                   // 只畫目前件數最多的前 N 個熱點圈（0 = 不畫）
+  const MINOR_MAX = 80;            // 畫面內的其他熱點不超過這個數量就顯示
+  const MINOR_K = 3.5;             // 放大到這個倍率以上，不管畫面內有幾個都顯示
+  let hiOf = () => false;          // 是否為被選取的熱點（drawClusters 更新）
+  let minorMax = 1;
+  const minorScale = d => (1.8 + 2.4 * Math.sqrt((cstats.get(d.id)?.count || 0) / minorMax)) / CR;   // 小黑點半徑 1.8～4.2px，事故越多越大
+  let minorOf = () => false;       // 是否為次要熱點（不在前 10 名；drawClusters 更新）
+  let topN = 999;                  // 熱點圈：0 = 關閉、10 = 只看前 10、999 = 全部（前 10 名粗圈加名次，其他熱點用細淡圈）
   let clusterItems = [];
   let cstats = new Map();          // clusterId -> {count,a1,deaths,injuries}（目前篩選後）
   let width = 0, height = 0, projection = null, hexItems = [];
@@ -46,8 +59,10 @@ registerView(function initMap() {
   const zoomG = svg.append("g");
   const baseG = zoomG.append("g").style("pointer-events", "none");   // 底圖：臺北市行政區界線
   const hexG = zoomG.append("g");
+  const osmG = zoomG.append("g").style("pointer-events", "none");    // 離線簡化底圖：河流、捷運、主要幹道（data/osm_base.geojson，沒有這個檔案就不畫）
   const pointG = zoomG.append("g").style("display", "none");          // 放大後才出現的個別事故
     const borderG = zoomG.append("g").style("pointer-events", "none");  // 行政區界線（畫在六角格上面才看得到）
+  const poiG = zoomG.append("g");                                    // 地標：捷運站、大學、博物館、醫院（data/osm_poi.geojson，沒有檔案就不畫）
   const clusterG = zoomG.append("g");
   const labelG = zoomG.append("g").style("pointer-events", "none");
   const brushG = svg.append("g").style("display", "none");
@@ -64,8 +79,13 @@ registerView(function initMap() {
   const chk = bar.append("label").attr("class", "chk");
   chk.append("span").text("熱點圈");
   const topSel = chk.append("select").on("change", e => { topN = +e.target.value; drawClusters(); updateLegend(lastMax); });
-  topSel.selectAll("option").data([[0, "關閉"], [10, "前 10"], [20, "前 20"], [50, "前 50"], [999, "全部"]]).join("option")
+  topSel.selectAll("option").data([[0, "關閉"], [10, "只看前 10"], [999, "全部"]]).join("option")
     .attr("value", d => d[0]).property("selected", d => d[0] === topN).text(d => d[1]);
+  const chk2 = bar.append("label").attr("class", "chk");
+  chk2.append("span").text("地標");
+  const poiSel = chk2.append("select").on("change", e => { poiMode = e.target.value; positionPoi(); });
+  poiSel.selectAll("option").data([["off", "關閉"], ["station", "捷運站"], ["all", "全部"]]).join("option")
+    .attr("value", d => d[0]).property("selected", d => d[0] === poiMode).text(d => d[1]);
 
   // 右上角：輔助功能（和資料無關），與左邊的資料控制項分開
   const rbar = root.append("div").attr("class", "map-toolbar map-toolbar-r").style("left", "auto").style("right", "6px");
@@ -73,6 +93,15 @@ registerView(function initMap() {
   rbar.append("button").attr("class", "help").text("？ 操作說明")
     .on("click", () => helpCard.style("display", helpCard.style("display") === "none" ? "block" : "none"));
 
+  // 右下角：熱度格（紅橘黃六角格）顯示／淡化／關閉——關掉後只剩地形、地標與熱點圈
+  const hexCtl = root.append("div").attr("class", "map-hexctl")
+    .style("position", "absolute").style("right", "12px").style("bottom", "10px").style("display", "flex").style("align-items", "center").style("gap", "0")
+    .style("background", "rgba(255,255,255,.92)").style("border", "1px solid #cbd0d8").style("border-radius", "4px").style("padding", "2px").style("font-size", "12px");
+  hexCtl.append("span").text("熱度格").style("padding", "0 6px").style("color", "#4b5563");
+  const hexBtns = hexCtl.selectAll("button").data([["on", "顯示"], ["fade", "淡化"], ["off", "關閉"]]).join("button")
+    .style("border", "0").style("border-radius", "3px").style("padding", "3px 8px").style("font-size", "12px").style("cursor", "pointer")
+    .text(d => d[1]).on("click", (e, d) => { hexMode = d[0]; applyHexMode(); });
+  applyHexMode();
   const hint = root.append("div").attr("class", "map-hint");
   const helpCard = root.append("div").attr("class", "map-help").style("display", "none").style("left", "auto").style("right", "8px").html(
     `<div class="mh-title"><b>操作說明</b><span class="mh-x">✕</span></div>` +
@@ -83,11 +112,12 @@ registerView(function initMap() {
     `<li><b>點地圖上的區名</b>（例如「中山區」）選整區，下方排名表就列出該區最危險的熱點；<kbd>Shift</kbd>＋點加選</li>` +
     `<li>「選區」模式：點行政區選整區，<kbd>Shift</kbd>＋點加選，例如同時選中山區和大安區</li>` +
     `<li>點熱點圈選該熱點；點空白處或右上角「清除所有篩選」取消</li></ul>` +
-    `<p><b>細節</b>　放大約 3 倍，熱點圈旁顯示路口名稱；放大約 5 倍，顯示個別事故（深紅＝有人死亡）。</p>` +
+    `<p><b>細節</b>　放大約 3 倍，熱點圈旁顯示路口名稱；放大約 6 倍，顯示個別事故（灰點＝受傷，紅色三角形＝有人死亡）。</p>` +
     `<p><b>圖例</b>　六角格顏色＝事故量（可切換件數／死傷人數）；圈內數字＝排名表名次；「熱點圈」可選顯示前幾名。</p>`);
   helpCard.select(".mh-x").on("click", () => helpCard.style("display", "none"));
 
   const legend = root.append("div").attr("class", "map-legend");
+  let legendOpen = true;        // 圖例可收合；想預設收起來就改成 false
   const tip = root.append("div").attr("class", "map-tooltip").style("display", "none");
 
   // ---------- 縮放與框選 ----------
@@ -147,13 +177,26 @@ registerView(function initMap() {
       enter => enter.append("path")
         .on("click", (e, d) => { if (mode === "district") toggleDistrict(e, d.properties.name); })
         .on("mousemove", (e, d) => { if (mode === "district") showDistrictTip(e, d.properties.name); })
-        .on("mouseenter", function () { if (mode === "district") d3.select(this).attr("fill", "#dbeafe"); })
-        .on("mouseleave", () => { tip.style("display", "none"); drawBase(); })
+        .on("mouseenter", (e, d) => { if (mode === "district") { hoverDistrict = d.properties.name; drawBase(); } })
+        .on("mouseleave", () => { tip.style("display", "none"); hoverDistrict = null; drawBase(); })
     ).attr("d", geoPath).attr("stroke", "none");                                   // 底色（在六角格下面）
     drawBase();
+    curGeoPath = geoPath;
+    if (districtData.length) {                                                     // 簡化底圖只畫在臺北市範圍內（新北那一側留白，畫面比較聚焦、不亂）
+      let defs = svg.select("defs"); if (defs.empty()) defs = svg.insert("defs", "g");
+      defs.selectAll("clipPath").remove();
+      defs.append("clipPath").attr("id", "osm-clip").selectAll("path").data(districtData).join("path").attr("d", geoPath);
+      osmG.attr("clip-path", "url(#osm-clip)");
+    }
+    if (osmState === 0) {                                                          // 第一次：嘗試載入簡化底圖（找不到檔案也沒關係）
+      osmState = 1;
+      d3.json("data/osm_base.geojson").then(async g => { osmData = g; osmState = 2;
+        try { const r = await d3.json("data/osm_roads.geojson"); osmData.features.push(...r.features); } catch (e) { /* 沒有道路檔也沒關係 */ } drawOsm(); buildPoi(); positionPoi(); updateLegend(lastMax); }).catch(() => { osmState = 3; });
+      d3.json("data/osm_poi.geojson").then(g => { poiData = g; buildPoi(); positionPoi(); updateLegend(lastMax); }).catch(() => {});
+    } else { drawOsm(); buildPoi(); positionPoi(); }
     borderG.selectAll("path").data(districtData, d => d.properties.name).join("path")
       .attr("d", geoPath).attr("fill", "none")                                     // 界線（在六角格上面）
-      .attr("stroke", "#4b5563").attr("stroke-width", 1.1).attr("stroke-opacity", 0.2)
+      .attr("stroke", "#6b7280").attr("stroke-width", 0.8).attr("stroke-opacity", 0.65)
       .attr("stroke-linejoin", "round").style("vector-effect", "non-scaling-stroke");
 
     const line = d3.line();
@@ -254,7 +297,11 @@ registerView(function initMap() {
     drawBase();
     drawPoints();
 
-    cstats = clusterCounts(data);
+    // 熱點圈的「有無事故」不受「選了某個熱點」影響，否則選一個熱點後其他熱點的件數變 0，圈就整個消失
+    const cdata = state.filters.ranking
+      ? state.all.filter(r => Object.entries(state.filters).every(([k, f]) => k === "map" || k === "ranking" || f.predicate(r)))
+      : data;
+    cstats = clusterCounts(cdata);
     drawClusters();
     lastMax = max;
     updateLegend(max);
@@ -278,9 +325,14 @@ registerView(function initMap() {
       d.rank = rankOf.get(d.id) ?? 0;
       // 有選取範圍（框選／選區）時，只顯示範圍內的熱點：排名表公布的名單就是範圍內有事故的熱點
       const inScope = listed.length === 0 || inList.has(d.id);
-      d.on = n > 0 && ((topN > 0 && d.rank <= (scoped ? 30 : topN) && inScope) || selectedClusters.has(d.id) || fromRank.has(d.id));
+      d.on = n > 0 && ((topN > 0 && d.rank <= topN && inScope) || selectedClusters.has(d.id) || fromRank.has(d.id));
     }
     const hi = d => selectedClusters.has(d.id) || fromRank.has(d.id);
+    // 前 10 名（排名表列出的）＝主要熱點：粗圈＋名次；其他 DBSCAN 熱點＝次要：細淡圈、不標名次（仍是熱點，只是不在優先名單內）
+    const major = d => d.rank >= 1 && d.rank <= 10 && (listed.length === 0 || inList.has(d.id));
+    hiOf = hi;
+    minorOf = d => !hi(d) && !major(d);
+    minorMax = Math.max(1, d3.max(clusterItems.filter(d => d.on && minorOf(d)), d => cstats.get(d.id)?.count || 0) || 1);
     const fromTable = fromRank.size === 1 ? [...fromRank][0] : null;          // 在排名表點某一列 → 地圖也飛過去
     if (fromTable !== null && fromTable !== lastFlown) {                       // 選了熱點：記住目前視角，再飛過去
       if (lastFlown === null) prevView = transform;
@@ -292,35 +344,74 @@ registerView(function initMap() {
     lastFlown = fromTable;
     const g = clusterG.selectAll("g.cl").style("display", d => d.on ? null : "none");
     g.select("circle.ring")
-      .attr("stroke", d => hi(d) ? "#1d4ed8" : "#1f2937")
-      .attr("stroke-width", d => hi(d) ? 3 : 1.8)
-      .attr("fill", d => hi(d) ? "rgba(29,78,216,.18)" : d.on && d.rank >= 1 && d.rank <= 3 && (listed.length === 0 || inList.has(d.id)) ? "#111827" : "none");   // 前 3 名：實心深色圈
+      .attr("stroke", d => hi(d) ? "#1d4ed8" : minorOf(d) ? "none" : "#1f2937")
+      .attr("stroke-width", d => hi(d) ? 3 : minorOf(d) ? 3 : 1.8)
+      .attr("fill", d => hi(d) ? "rgba(29,78,216,.18)" : minorOf(d) ? "#4b5563" : d.on && d.rank >= 1 && d.rank <= 3 && (listed.length === 0 || inList.has(d.id)) ? "#111827" : "none");   // 前 3 名：實心深色圈
     const top3 = d => d.on && !hi(d) && d.rank >= 1 && d.rank <= 3 && (listed.length === 0 || inList.has(d.id));
+    g.select("circle.halo").attr("stroke-width", 4.5).attr("stroke-opacity", d => minorOf(d) ? 0 : 0.95);
     g.select("text.rank").attr("fill", d => top3(d) ? "#fff" : "#111").attr("stroke-width", d => top3(d) ? 0 : 2.5);
     g.sort((a, b) => (b.rank || 1e9) - (a.rank || 1e9));   // 名次高的畫在最上層（第 1 名最後畫）
     g.filter(hi).raise();                                   // 被選取的最上面
+    const anyHi = clusterItems.some(hi);                    // 有選取熱點時，其他熱點圈變淡（不消失，仍可點）
+    g.style("opacity", d => anyHi && !hi(d) ? (minorOf(d) ? 0.35 : 0.6) : minorOf(d) ? 0.5 : 1);   // 其他熱點的小黑點半透明，不搶前 10 名
     g.select("text.rank").text(d => d.on && d.rank > 0 && d.rank <= 10 && (listed.length === 0 || inList.has(d.id)) ? d.rank : "");
     g.select("text.name").text(d => d.name);
     positionClusters();
   }
   // 圈放在地圖座標，再用 scale(1/k) 抵銷縮放，所以放大縮小時圈和數字的螢幕大小都不變
   function positionClusters() {
-    clusterG.selectAll("g.cl").attr("transform", d => `translate(${d.x},${d.y}) scale(${uiS / transform.k})`);
-    // 放大後才標路口名稱；依名次由高到低排版，會蓋到已排好的名稱或圈的就先隱藏（放大更多後自然會出現）
+    clusterG.selectAll("g.cl").attr("transform", d => `translate(${d.x},${d.y}) scale(${uiS * (minorOf(d) ? minorScale(d) : 1) / transform.k})`);
+    // 全市縮小時只看前 10 名（190 個圈會蓋滿地圖）；選了區／框選範圍，或放大到一定程度後，才顯示其他熱點的細圈
+    // 改成看「畫面裡有幾個」：細圈在畫面內不超過 MINOR_MAX 個才顯示，不管是選區還是放大，只要畫面擠就先收起來
+    const inView = clusterG.selectAll("g.cl").data().filter(d => {
+      if (!d.on || !minorOf(d)) return false;
+      const [x, y] = transform.apply([d.x, d.y]);
+      return x >= 0 && x <= width && y >= 0 && y <= height;
+    }).length;
+    const showMinor = inView <= MINOR_MAX || transform.k >= MINOR_K;   // 放大到一定倍率就一律顯示（要看細節）
+    clusterG.selectAll("g.cl").style("display", d => d.on && !(minorOf(d) && !showMinor) ? null : "none");
+    // 路口名稱的排版原則（依名次由高到低，名次高的先挑位置）：
+    //  1. 被選取的熱點任何縮放都標名稱；前 3 名放大到 2 倍起標；其他 NAME_K 倍起（全市總覽只留名次數字，避免擠成一團）；其他熱點放大到 NAME_K 倍以上才標。
+    //  2. 每個名稱依序試「右、左、上、下」四個位置，選第一個不蓋到已標名稱、也不蓋到其他圈的。
+    //  3. 前 3 名若四個位置都被圈擋住，仍會標在不蓋到其他名稱的位置（允許壓到圈）；其餘找不到位置就先不標，放大後自然會出現。
     const names = clusterG.selectAll("g.cl").select("text.name");
-    if (transform.k < NAME_K) { names.style("display", "none"); return; }
-    const vis = clusterG.selectAll("g.cl").data().filter(d => d.on).sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9));
+    const wantName = d => d.on && !minorOf(d) && (hiOf(d) || (d.rank >= 1 && d.rank <= 3 && transform.k >= 2) || transform.k >= NAME_K);
+    const vis = clusterG.selectAll("g.cl").data()
+      .filter(d => d.on && !(minorOf(d) && !showMinor)).sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9));
     const pos = new Map(vis.map(d => [d.id, transform.apply([d.x, d.y])]));
-    const R = 13 * uiS, placed = [], show = new Set();
+    const R = (CR + 3) * uiS, H = 8 * uiS, place = new Map();
+    // 圖例、工具列、提示列蓋在地圖上，名稱不要排到它們底下（先把它們當成已佔用的區塊）
+    const rr = root.node().getBoundingClientRect();
+    const placed = [".map-legend", ".map-toolbar", ".map-toolbar-r", ".map-hint", ".map-hexctl"].map(sel => root.select(sel).node())
+      .filter(n => n && n.offsetParent !== null).map(n => { const r = n.getBoundingClientRect(); return [r.left - rr.left, r.top - rr.top, r.right - rr.left, r.bottom - rr.top]; });
+    const nBase = placed.length;
     const hit = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
-    const rings = vis.map(d => { const [x, y] = pos.get(d.id); return [x - R, y - R, x + R, y + R]; });
+    const rings = vis.filter(d => !minorOf(d)).map(d => { const [x, y] = pos.get(d.id); return { id: d.id, box: [x - R, y - R, x + R, y + R] }; });
     for (const d of vis) {
-      const [x, y] = pos.get(d.id), w = (d.name || "").length * 11 * uiS + 6;
-      const box = [x + R, y - 8, x + R + w, y + 8];
-      if (placed.some(p => hit(p, box)) || rings.some(r => hit(r, box) && !(r[0] === x - R && r[1] === y - R))) continue;
-      placed.push(box); show.add(d.id);
+      if (!wantName(d)) continue;
+      const [x, y] = pos.get(d.id), w = (d.name || "").length * 11 * uiS + 6, g = 4 * uiS;
+      const cands = [
+        ["r", [x + R + g, y - H, x + R + g + w, y + H]],
+        ["l", [x - R - g - w, y - H, x - R - g, y + H]],
+        ["t", [x - w / 2, y - R - g - 2 * H, x + w / 2, y - R - g]],
+        ["b", [x - w / 2, y + R + g, x + w / 2, y + R + g + 2 * H]]
+      ];
+      const free = c => !placed.some(p => hit(p, c[1]));
+      const clear = c => free(c) && !rings.some(r => r.id !== d.id && hit(r.box, c[1]));
+      const must = hiOf(d) || (d.rank >= 1 && d.rank <= 3);
+      const ringHits = c => rings.filter(r => r.id !== d.id && hit(r.box, c[1])).length;
+      const fallback = () => cands.filter(free).sort((p, q) => ringHits(p) - ringHits(q) || "btlr".indexOf(p[0]) - "btlr".indexOf(q[0]))[0] || null;   // 都擋到圈時：挑壓到最少圈的位置，同分時優先放下方
+      const pick = cands.find(clear) || (must ? fallback() : null);
+      if (!pick) continue;
+      placed.push(pick[1]); place.set(d.id, pick[0]);
     }
-    names.style("display", d => d.on && show.has(d.id) ? null : "none");
+    const off = CR + 4, offV = CR + 9;
+    clusterBoxes = placed.slice(nBase);
+    positionPoi();
+    names.style("display", d => place.has(d.id) ? null : "none")        // 次要熱點不標路口名（游標移上去看提示）
+      .attr("x", d => ({ r: off, l: -off, t: 0, b: 0 })[place.get(d.id)] ?? off)
+      .attr("y", d => ({ r: 0, l: 0, t: -offV, b: offV })[place.get(d.id)] ?? 0)
+      .attr("text-anchor", d => ({ r: "start", l: "end", t: "middle", b: "middle" })[place.get(d.id)] ?? "start");
   }
 
   // 路口名稱：去掉「臺北市○○區」和「前 0.0 公尺」，兩條路用 × 連接（例：南京東路3段 × 復興北路）
@@ -329,14 +420,133 @@ registerView(function initMap() {
     return [...new Set(parts)].join(" × ");
   }
 
+  // ---------- 離線簡化底圖（河流／捷運／主要幹道）----------
+  const OSM_STYLE = {            // 依 kind 決定樣式；order 小的先畫（在下面）。water/green 是面，其餘是線
+    water:   { order: 0, fill: "#c6dcee", opacity: 0.55 },
+    green:   { order: 1, fill: "#d6e9cd", opacity: 0.5 },
+    highway: { order: 2, stroke: "#d3d7de", width: 1.4, opacity: 0.7 },
+    road:    { order: 2, stroke: "#b4bcc8", width: 1.5, opacity: 0.8 },       // 大條的路（主要幹道）：淺灰細線，只當定位參考
+    metro:   { order: 3, stroke: "#9aa3af", width: 1.3, opacity: 0.6 }
+  };
+  const metroColor = c => { const col = c && d3.color(c); return col ? d3.interpolateRgb(col, "#aab2bd")(0.35).toString() : OSM_STYLE.metro.stroke; };   // 路線色往灰混 35%：認得出紅線藍線但不鮮豔
+  const isArea = k => k === "water" || k === "green";
+  const METRO_COLOUR = true;      // true＝捷運線用各路線自己的顏色（紅橘黃綠藍會跟六角格色階撞色，所以預設用統一的灰色）
+  const SHOW_HIGHWAY = false;     // true＝畫快速道路（灰線，預設不畫，讓畫面乾淨）
+  function drawOsm() {
+    if (!osmData || !curGeoPath) return;
+    // 保險：面如果繞行方向錯了，D3 會把「整個地球減掉它」填滿，整張地圖變一片藍／綠。這種面的外框範圍會大得不合理，直接略過
+    const sane = f => {
+      if (!isArea(f.properties?.kind)) return true;
+      if (f._sane === undefined) { const [[bx0, by0], [bx1, by1]] = curGeoPath.bounds(f); f._sane = isFinite(bx0) && (bx1 - bx0) < width * 3 && (by1 - by0) < height * 3; }
+      return f._sane;
+    };
+    const feats = osmData.features.filter(f => OSM_STYLE[f.properties?.kind] && sane(f) && (SHOW_HIGHWAY || f.properties.kind !== "highway"))
+      .sort((a, b) => OSM_STYLE[a.properties.kind].order - OSM_STYLE[b.properties.kind].order);
+    osmG.selectAll("path").data(feats).join("path")
+      .attr("d", curGeoPath)
+      .attr("fill", d => isArea(d.properties.kind) ? OSM_STYLE[d.properties.kind].fill : "none")
+      .attr("fill-opacity", d => isArea(d.properties.kind) ? OSM_STYLE[d.properties.kind].opacity : null)
+      .attr("stroke", d => isArea(d.properties.kind) ? "none" : (METRO_COLOUR && d.properties.kind === "metro" ? metroColor(d.properties.colour) : OSM_STYLE[d.properties.kind].stroke))
+      .attr("stroke-width", d => OSM_STYLE[d.properties.kind].width ?? null)
+      .attr("stroke-opacity", d => isArea(d.properties.kind) ? null : OSM_STYLE[d.properties.kind].opacity)
+      .attr("stroke-linecap", "round").attr("stroke-linejoin", "round")
+      .style("vector-effect", "non-scaling-stroke");
+  }
+
+  // ---------- 地標（捷運站／大學／博物館／醫院）與大公園名稱 ----------
+  const POI_STYLE = {
+    station:    { fill: "#fff", stroke: "#6b7280", prio: 3, k: 2.5, kLabel: 4 },
+    university: { fill: "#b45309", prio: 1, k: 5, kLabel: 7 },
+    school:     { fill: "#d97706", prio: 5, k: 8,   kLabel: 11 },
+    market:     { fill: "#db2777", prio: 5, k: 8,   kLabel: 11 },
+    museum:     { fill: "#7e22ce", prio: 0, k: 7, kLabel: 9 },
+    hospital:   { fill: "#0f766e", prio: 2, k: 5, kLabel: 7 },
+    park:       { prio: 4, k: 2, kLabel: 2 }
+  };
+  function buildPoi() {
+    if (!projection) return;
+    const items = [];
+    for (const f of (poiData?.features ?? [])) {
+      const kd = f.properties.kind;
+      if (!POI_STYLE[kd] || f.geometry.type !== "Point") continue;
+      if (state.districts && !state.districts.features.some(df => d3.geoContains(df, f.geometry.coordinates))) continue;   // 只留臺北市內的地標
+      const [x, y] = projection(f.geometry.coordinates);
+      items.push({ kind: kd, name: f.properties.name, x, y });
+    }
+    const parks = [];                                               // 有名稱的綠地：只留面積最大的前 PARK_MAX 個，在面的中心放名稱
+    for (const f of (osmData?.features ?? [])) {
+      if (f.properties.kind !== "green" || !f.properties.name || !curGeoPath) continue;
+      const [x, y] = curGeoPath.centroid(f), a = curGeoPath.area(f);
+      if (isFinite(x) && isFinite(y) && a > 0) parks.push({ kind: "park", name: f.properties.name, x, y, a });
+    }
+    parks.sort((p, q) => q.a - p.a);
+    const seenPark = new Set();
+    for (const pk of parks) { if (seenPark.has(pk.name)) continue; seenPark.add(pk.name); items.push(pk); if (seenPark.size >= PARK_MAX) break; }
+    poiItems = items;
+    const g = poiG.selectAll("g.poi").data(items.filter(d => d.kind !== "park"), d => d.kind + d.name).join(enter => {
+      const g = enter.append("g").attr("class", "poi")
+        .on("mousemove", (e, d) => { tip.html(`<b>${d.name}</b><br><span style="opacity:.7">${{ station: "捷運站", university: "大學", museum: "博物館／美術館", hospital: "醫院", school: "學校", market: "市場" }[d.kind]}</span>`).style("display", "block");
+          const [mx, my] = d3.pointer(e, root.node()); tip.style("left", (mx > width - 200 ? mx - 190 : mx + 14) + "px").style("top", Math.min(my + 14, height - 70) + "px"); })
+        .on("mouseleave", () => tip.style("display", "none"));
+      g.each(function (d) {
+        const el = d3.select(this), st = POI_STYLE[d.kind];
+        if (d.kind === "station") el.append("circle").attr("r", 3).attr("fill", st.fill).attr("stroke", st.stroke).attr("stroke-width", 1.3);
+        else if (d.kind === "hospital") el.append("path").attr("d", "M-1.8,-5.5h3.6v3.7h3.7v3.6h-3.7v3.7h-3.6v-3.7h-3.7v-3.6h3.7z").attr("fill", st.fill).attr("stroke", "#fff").attr("stroke-width", 0.8);
+        else if (d.kind === "school") el.append("circle").attr("r", 3.6).attr("fill", st.fill).attr("stroke", "#fff").attr("stroke-width", 0.8);
+        else if (d.kind === "market") el.append("path").attr("d", "M-4.5,3.5V-0.5L0,-4.5L4.5,-0.5V3.5Z").attr("fill", st.fill).attr("stroke", "#fff").attr("stroke-width", 0.8);
+        else if (d.kind === "museum") el.append("path").attr("d", "M0,-5.5L5.5,0L0,5.5L-5.5,0Z").attr("fill", st.fill).attr("stroke", "#fff").attr("stroke-width", 0.8);
+        else el.append("rect").attr("x", -4.5).attr("y", -4.5).attr("width", 9).attr("height", 9).attr("rx", 1.5).attr("fill", st.fill).attr("stroke", "#fff").attr("stroke-width", 0.8);
+      });
+      return g;
+    });
+    poiG.selectAll("text.poiname").remove();
+    poiG.selectAll("text.poiname").data(items, d => d.kind + d.name).join("text").attr("class", "poiname")
+      .attr("font-size", d => d.kind === "park" ? 10.5 : 10).attr("font-style", d => d.kind === "park" ? "italic" : null)
+      .attr("fill", d => d.kind === "park" ? "#6b8f65" : "#4b5563").attr("fill-opacity", d => d.kind === "park" ? 0.85 : 1)
+      .attr("stroke", "#fff").attr("stroke-width", 2.6).attr("paint-order", "stroke").attr("dy", "0.35em")
+      .style("pointer-events", "none").style("display", "none").text(d => d.name);
+    poiG.style("pointer-events", "all");
+  }
+  function positionPoi() {
+    if (!poiItems.length) return;
+    const k = transform.k;
+    const kindOn = kd => poiMode === "all" || (poiMode === "station" && (kd === "station" || kd === "park"));
+    poiG.selectAll("g.poi").attr("transform", d => `translate(${d.x},${d.y}) scale(${uiS * 0.8 / k})`)
+      .style("opacity", d => d.kind === "station" ? 1 : 0.7)
+      .style("display", d => kindOn(d.kind) && k >= POI_STYLE[d.kind].k ? null : "none");
+    // 名稱排版：優先順序 博物館 > 大學 > 醫院 > 捷運站 > 公園 > 學校／市場；放在圖示右邊，不蓋到已排好的名稱、前 10 名熱點圈與圖例／工具列
+    const rr = root.node().getBoundingClientRect();
+    const placed = [".map-legend", ".map-toolbar", ".map-toolbar-r", ".map-hint", ".map-hexctl"].map(sel => root.select(sel).node())
+      .filter(n => n && n.offsetParent !== null).map(n => { const r = n.getBoundingClientRect(); return [r.left - rr.left, r.top - rr.top, r.right - rr.left, r.bottom - rr.top]; })
+      .concat(clusterBoxes);
+    const R = (CR + 3) * uiS;
+    for (const d of clusterG.selectAll("g.cl").data()) if (d.on && !minorOf(d)) { const [x, y] = transform.apply([d.x, d.y]); placed.push([x - R, y - R, x + R, y + R]); }
+    const hit = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+    const show = new Map();
+    const cand = poiItems.filter(d => kindOn(d.kind) && k >= POI_STYLE[d.kind].kLabel).sort((a, b) => POI_STYLE[a.kind].prio - POI_STYLE[b.kind].prio);
+    for (const d of cand) {
+      const [x, y] = transform.apply([d.x, d.y]);
+      if (x < 0 || x > width || y < 0 || y > height) continue;
+      const w = d.name.length * 10.5 * uiS + 4, h = 7 * uiS, off = d.kind === "park" ? -w / 2 : 7 * uiS;
+      const box = [x + off, y - h, x + off + w, y + h];
+      if (placed.some(p => hit(p, box))) continue;
+      placed.push(box); show.set(d.kind + d.name, true);
+    }
+    poiG.selectAll("text.poiname")
+      .attr("transform", d => `translate(${d.x},${d.y}) scale(${uiS / k})`)
+      .attr("x", d => d.kind === "park" ? 0 : 7).attr("text-anchor", d => d.kind === "park" ? "middle" : "start")
+      .style("display", d => show.has(d.kind + d.name) ? null : "none");
+  }
+
   // ---------- 行政區底色 / 界線 ----------
   function drawBase() {
     baseG.selectAll("path").attr("fill", d => selectedDistricts.has(d.properties.name) ? "#dbe7ff" : "#f7f8fa");
     borderG.selectAll("path")
-      .attr("stroke", d => selectedDistricts.has(d.properties.name) ? "#1d4ed8" : "#4b5563")
-      .attr("stroke-width", d => selectedDistricts.has(d.properties.name) ? 2.6 : 1.1)
-      .attr("stroke-opacity", d => selectedDistricts.has(d.properties.name) ? 1 : 0.75);
-    borderG.selectAll("path").filter(d => selectedDistricts.has(d.properties.name)).raise();
+      .attr("stroke", d => selectedDistricts.has(d.properties.name) ? "#1d4ed8" : d.properties.name === hoverDistrict ? "#2563eb" : "#6b7280")
+      .attr("stroke-width", d => selectedDistricts.has(d.properties.name) ? 2.4 : d.properties.name === hoverDistrict ? 2 : 0.8)
+      .attr("stroke-opacity", d => selectedDistricts.has(d.properties.name) ? 1 : d.properties.name === hoverDistrict ? 0.9 : 0.65)
+      .attr("fill", d => selectedDistricts.has(d.properties.name) ? "rgba(29,78,216,.10)" : d.properties.name === hoverDistrict ? "rgba(37,99,235,.08)" : "none");   // 區塊疊在六角格上面：選取／滑過時整區有淡藍色罩
+    borderG.selectAll("path").filter(d => selectedDistricts.has(d.properties.name) || d.properties.name === hoverDistrict).raise();
     labelG.selectAll("text")
       .attr("fill", d => selectedDistricts.has(d[0]) ? "#1d4ed8" : "#4b5563")
       .attr("font-weight", d => selectedDistricts.has(d[0]) ? 700 : 400)
@@ -344,13 +554,21 @@ registerView(function initMap() {
   }
 
   // ---------- 放大後的個別事故 ----------
-  function sizePoints() { pointG.selectAll("circle").attr("r", d => (d.severity === "A1" ? 5 : 3.2) / transform.k); }
+  function sizePoints() {
+    pointG.selectAll("circle").attr("r", 2.4 / transform.k);
+    pointG.selectAll("path.a1").attr("transform", d => `translate(${d._x},${d._y}) scale(${1 / transform.k})`);   // 死亡事故：紅色三角形，螢幕大小固定
+  }
+  function applyHexMode() {
+    hexBtns.style("background", d => d[0] === hexMode ? "#1f2937" : "transparent").style("color", d => d[0] === hexMode ? "#fff" : "#374151");
+    const base = hexMode === "fade" ? 0.3 : 0.85;
+    hexG.style("display", hexMode === "off" ? "none" : null).style("opacity", base * (pointsOn ? 0.5 : 1));
+  }
   function drawPoints() {
     const k = transform.k, on = k >= POINT_K, changed = on !== pointsOn;
     pointsOn = on;
     pointG.style("display", on ? null : "none");
-    hexG.style("opacity", on ? 0.5 : 1);                    // 淡化六角格，讓上面的點看得清楚
-    if (!on) { pointG.selectAll("circle").remove(); pointsCapped = false; if (changed) updateLegend(lastMax); return; }
+    applyHexMode();                                          // 放大後淡化六角格，讓上面的點看得清楚
+    if (!on) { pointG.selectAll("circle, path.a1").remove(); pointsCapped = false; if (changed) updateLegend(lastMax); return; }
     const pad = 10 / k;
     const x0 = -transform.x / k - pad, y0 = -transform.y / k - pad;
     const x1 = (width - transform.x) / k + pad, y1 = (height - transform.y) / k + pad;
@@ -358,11 +576,17 @@ registerView(function initMap() {
     const step = Math.max(1, Math.ceil(vis.length / POINT_CAP));
     const shown = step > 1 ? vis.filter((_, i) => i % step === 0) : vis;
     const capped = step > 1;
-    pointG.selectAll("circle").data(shown, d => d.id).join(
+    pointG.selectAll("circle").data(shown.filter(d => d.severity !== "A1"), d => d.id).join(
       enter => enter.append("circle").on("mousemove", showPointTip).on("mouseleave", () => tip.style("display", "none"))
     ).attr("cx", d => d._x).attr("cy", d => d._y)
-      .attr("fill", d => d.severity === "A1" ? "#991b1b" : "#9ca3af").attr("fill-opacity", d => d.severity === "A1" ? 0.92 : 0.75)
-      .attr("stroke", "#fff").attr("stroke-width", 0.8).style("vector-effect", "non-scaling-stroke");
+      .attr("fill", "#9ca3af").attr("fill-opacity", 0.6)
+      .attr("stroke", "#fff").attr("stroke-width", 0.5).style("vector-effect", "non-scaling-stroke");
+    pointG.selectAll("path.a1").data(shown.filter(d => d.severity === "A1"), d => d.id).join(
+      enter => enter.append("path").attr("class", "a1").attr("d", "M0,-7L6.5,4.5H-6.5Z")
+        .on("mousemove", showPointTip).on("mouseleave", () => tip.style("display", "none"))
+    ).attr("fill", "#991b1b").attr("fill-opacity", 0.95)
+      .attr("stroke", "#fff").attr("stroke-width", 1).attr("stroke-linejoin", "round").style("vector-effect", "non-scaling-stroke")
+      .raise();
     sizePoints();
     if (changed || capped !== pointsCapped) { pointsCapped = capped; updateLegend(lastMax); }
   }
@@ -500,7 +724,7 @@ registerView(function initMap() {
     const px1km = (projection([121.55 + kmLng, lat])[0] - projection([121.55, lat])[0]) * transform.k;
     const km = [0.1, 0.2, 0.5, 1, 2, 5].filter(k => k * px1km <= 120).pop() ?? 0.1;
     const len = km * px1km;
-    scaleG.attr("transform", `translate(${width - 16 - len},${height - 16})`).html("");
+    scaleG.attr("transform", `translate(${width - 16 - len},${height - 16 - (hexCtl.node().offsetHeight || 30) - 6})`).html("");
     scaleG.append("path").attr("d", `M0,-5V0H${len}V-5`).attr("fill", "none").attr("stroke", "#374151");
     scaleG.append("text").attr("x", len / 2).attr("y", -8).attr("text-anchor", "middle")
       .attr("font-size", 11).attr("fill", "#374151").text(km >= 1 ? `${km} km` : `${km * 1000} m`);
@@ -512,13 +736,21 @@ registerView(function initMap() {
     const ticks = [0, 0.25, 0.5, 0.75, 1].map(t =>
       Math.round(Math.pow(1 + t * (Math.sqrt(max) - 1), 2)));
     legend.html(
+      `<div class="lg-head" style="pointer-events:auto;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:600;color:#374151;user-select:none">` +
+      `<span>圖例</span><span>${legendOpen ? "收合 ▾" : "展開 ▸"}</span></div>` +
+      `<div class="lg-body" style="display:${legendOpen ? "block" : "none"}">` +
       `<div class="lg-title">每格${METRICS[metric].label}（平方根色階）</div>` +
       `<div class="lg-bar" style="background:linear-gradient(to right,${stops})"></div>` +
       `<div class="lg-ticks">${ticks.map(v => `<span>${v}</span>`).join("")}</div>` +
       `<div class="lg-empty"><i style="background:${EMPTY_FILL}"></i>無符合條件的事故</div>` +
-      (pointsOn ? `<div class="lg-empty"><i style="border-radius:50%;background:#9ca3af;width:8px;height:8px;margin:0 1px"></i>個別事故（深紅＝有死亡）${pointsCapped ? "・畫面內太多，已抽樣" : ""}</div>` : "") +
-      (topN > 0 ? `<div class="lg-empty"><i class="ring"></i>DBSCAN 熱點（${topN >= 999 ? "全部" : "前 " + topN + " 名"}；數字＝排名表名次；實心＝前 3 名）</div>` : "")
+      (pointsOn ? `<div class="lg-empty"><i style="border-radius:50%;background:#9ca3af;width:8px;height:8px;margin:0 1px"></i>個別事故（受傷）${pointsCapped ? "・畫面內太多，已抽樣" : ""}</div>` +
+        `<div class="lg-empty"><span style="color:#991b1b;width:12px;text-align:center;font-size:11px;line-height:1">▲</span>死亡事故（A1）</div>` : "") +
+      (topN > 0 ? `<div class="lg-empty"><i class="ring" style="flex:0 0 12px;width:12px;height:12px;box-sizing:border-box;border-radius:50%;margin:0"></i><span>粗圈＝DBSCAN 熱點前 10 名（數字＝排名表名次；實心＝前 3 名）</span></div>` : "") +
+      (topN >= 999 ? `<div class="lg-empty"><i style="flex:0 0 9px;width:9px;height:9px;box-sizing:border-box;border-radius:50%;background:rgba(75,85,99,.5);margin:0 1.5px"></i><span>小黑點＝其他 DBSCAN 熱點（越大事故越多；縮太小、太擠時先收起；不在前 10 名，不代表較安全）</span></div>` : "") +
+      (osmState === 2 ? `<div class="lg-empty" style="font-size:10px;color:#6b7280;line-height:1.3"><span>底圖：水域・綠地・捷運・主要道路${poiItems.length ? "・地標（放大後顯示）" : ""}（© OpenStreetMap contributors）</span></div>` : "") +
+      `</div>`
     );
+    legend.select(".lg-head").on("click", () => { legendOpen = !legendOpen; updateLegend(max); });
   }
 
   // ---------- Tooltip ----------

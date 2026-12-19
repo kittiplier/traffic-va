@@ -222,3 +222,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 raw/
+.DS_Store
+data/osm_raw.geojson
+data/poi_raw.geojson
+data/road_raw.geojson

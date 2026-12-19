@@ -1,8 +1,13 @@
 // js/parallelsets.js  (C)  Parallel sets: timeSlot -> vehicle1 -> accType -> cause
 registerView(function () {
   const root = d3.select("#parallel");
-  const W = 560, H = 270;
-  const m = { top: 26, right: 8, bottom: 6, left: 8 };
+  // 圖的大小依面板實際尺寸決定（取不到尺寸時才用預設值），讓圖填滿面板、文字維持原本大小
+  const cw0 = root.node().clientWidth || 560, ch0 = root.node().clientHeight || 270;
+  // 畫布大小 = 面板大小 ÷ 文字縮放比例 k：面板小時文字最多縮到 80%，其餘空間給圖，圖會填滿整個面板
+  const k0 = Math.min(1, Math.max(0.8, Math.min(cw0 / 560, ch0 / 270)));
+  const W = cw0 / k0, H = ch0 / k0;
+  root.style("overflow", "hidden");
+  const m = { top: 34, right: 44, bottom: 30, left: 28 };
   const nodeW = 12, gap = 4;
 
   const dims = [
@@ -14,7 +19,7 @@ registerView(function () {
 
   const svg = root.append("svg")
     .attr("viewBox", `0 0 ${W} ${H}`).attr("width", "100%")
-    .style("max-height", "100%");
+    .style("max-height", "100%").style("display", "block").style("overflow", "visible");
 
   const tip = d3.select("body").append("div")
     .style("position", "fixed").style("pointer-events", "none")
@@ -25,8 +30,9 @@ registerView(function () {
   const linkLayer = svg.append("g");
   const nodeLayer = svg.append("g");
   svg.append("g").selectAll("text").data(dims).join("text")
-    .attr("x", (d, i) => m.left + i * ((W - m.left - m.right - nodeW) / (dims.length - 1)))
-    .attr("y", 14).attr("font-size", 12).attr("font-weight", 600)
+    .attr("x", (d, i) => m.left + i * ((W - m.left - m.right - nodeW) / (dims.length - 1)) + (i === dims.length - 1 ? nodeW : 0))
+    .attr("text-anchor", (d, i) => i === dims.length - 1 ? "end" : "start")      // 最右邊的標題靠右對齊，不會被面板邊緣切掉
+    .attr("y", m.top - 8).attr("font-size", 12).attr("font-weight", 600)
     .attr("fill", "#333").text(d => d.label);
 
   // top-N grouping (computed once from all data so names stay stable)
